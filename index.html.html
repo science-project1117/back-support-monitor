@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Back Support — Remote Monitor</title>
+  <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+  <style>
+    :root {
+      --bg-top: #e0f7fa;
+      --bg-bottom: #f0fdf4;
+      --card-bg: rgba(255, 255, 255, 0.94);
+      --text-main: #0f172a;
+      --text-muted: #475569;
+      --border: #bae6fd;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      padding: 16px;
+      min-height: 100vh;
+      background: linear-gradient(160deg, var(--bg-top) 0%, #ecfeff 50%, var(--bg-bottom) 100%);
+      color: var(--text-main);
+    }
+    .wrap { max-width: 860px; margin: 0 auto; }
+    .hero {
+      background: linear-gradient(120deg, #0284c7 0%, #0ea5e9 48%, #14b8a6 100%);
+      color: #ffffff;
+      border-radius: 20px;
+      padding: 20px 22px;
+      margin-bottom: 14px;
+      box-shadow: 0 10px 25px rgba(2, 132, 199, 0.18);
+    }
+    .hero-title { margin: 0 0 4px; font-size: 1.35rem; font-weight: 800; }
+    .hero-sub { margin: 0 0 12px; font-size: 0.9rem; color: #e0f2fe; }
+    .conn-bar {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .conn-bar input {
+      flex: 1;
+      min-width: 220px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      border: none;
+      font-size: 0.9rem;
+    }
+    .conn-btn {
+      padding: 8px 14px;
+      border-radius: 10px;
+      border: none;
+      background: #0f172a;
+      color: #ffffff;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .status-pill {
+      font-size: 0.8rem;
+      font-weight: 700;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.22);
+    }
+    .banner {
+      display: none;
+      padding: 14px 16px;
+      border-radius: 14px;
+      margin-bottom: 14px;
+      font-weight: 700;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .banner.fall { display: flex; background: linear-gradient(90deg, #ef4444, #dc2626); color: #fff; }
+    .banner.temp { display: flex; background: linear-gradient(90deg, #f97316, #ea580c); color: #fff; }
+    .btn-clear {
+      background: #fff;
+      color: #b91c1c;
+      border: none;
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .card {
+      background: var(--card-bg);
+      border: 1.5px solid var(--border);
+      border-radius: 16px;
+      padding: 15px;
+    }
+    .card.mint { border-color: #99f6e4; }
+    .label { font-size: 0.84rem; font-weight: 700; color: var(--text-muted); margin-bottom: 6px; }
+    .val { font-size: 1.55rem; font-weight: 800; }
+    .sub { font-size: 0.8rem; color: var(--text-muted); margin-top: 6px; }
+    .log-box {
+      background: var(--card-bg);
+      border: 1.5px solid #99f6e4;
+      border-radius: 16px;
+      padding: 15px 16px;
+    }
+    ul { margin: 10px 0 0; padding-left: 18px; font-size: 0.9rem; }
+    li { margin-bottom: 5px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <h1 class="hero-title">Smart Back Support — Remote Monitor</h1>
+      <p class="hero-sub">ติดตามข้อมูลและรับแจ้งเตือนได้แม้ไม่ได้เชื่อมต่อ Wi-Fi วงเดียวกัน</p>
+      <div class="conn-bar">
+        <input id="topicPrefix" type="text" value="smart-back-support/demo-001" placeholder="Topic Prefix" />
+        <button class="conn-btn" onclick="connectMQTT()">Connect</button>
+        <span id="connStatus" class="status-pill">Disconnected</span>
+      </div>
+    </header>
+
+    <div id="fallBanner" class="banner fall">
+      <span>FALL DETECTED! ตรวจพบแรงกระแทก/มุมเอียงผิดปกติที่หลังส่วนล่าง</span>
+      <button class="btn-clear" onclick="clearFallRemote()">Clear Fall</button>
+    </div>
+
+    <div id="tempBanner" class="banner temp">
+      <span>High body temperature Detected (&gt; 36.5 °C ขณะไม่ได้ออกกำลังกายหนัก)</span>
+    </div>
+
+    <div class="grid">
+      <div class="card mint">
+        <div class="label">Body Temperature (MAX30205)</div>
+        <div id="tempVal" class="val">--.- °C</div>
+        <div id="tempSub" class="sub">Status: --</div>
+      </div>
+      <div class="card">
+        <div class="label">Motion &amp; Posture (MPU6050)</div>
+        <div id="motionVal" class="val">--</div>
+        <div id="angleVal" class="sub">Pitch: --° | Roll: --° | G: --</div>
+      </div>
+      <div class="card mint">
+        <div class="label">FSR Left (GPIO 34)</div>
+        <div id="fsrLVal" class="val">0</div>
+        <div class="sub">Analog 12-bit</div>
+      </div>
+      <div class="card">
+        <div class="label">FSR Right (GPIO 35)</div>
+        <div id="fsrRVal" class="val">0</div>
+        <div class="sub">Analog 12-bit</div>
+      </div>
+    </div>
+
+    <div class="log-box">
+      <strong>Alert Log</strong>
+      <ul id="logList"><li>รอรับข้อมูลผ่าน MQTT...</li></ul>
+    </div>
+  </div>
+
+  <script>
+    let client = null;
+    let prevFall = false;
+    let prevTemp = false;
+
+    function addLog(text) {
+      const list = document.getElementById("logList");
+      if (list.children.length === 1 && list.children[0].textContent.startsWith("รอรับข้อมูล")) {
+        list.innerHTML = "";
+      }
+      const li = document.createElement("li");
+      li.textContent = `[${new Date().toLocaleTimeString("th-TH")}] ${text}`;
+      list.prepend(li);
+    }
+
+    function clearFallRemote() {
+      const prefix = document.getElementById("topicPrefix").value.trim();
+      if (client && client.connected && prefix) {
+        client.publish(`${prefix}/clear-fall`, "1");
+        prevFall = false;
+        document.getElementById("fallBanner").className = "banner";
+      }
+    }
+
+    function connectMQTT() {
+      const prefix = document.getElementById("topicPrefix").value.trim();
+      if (!prefix) return;
+      if (client) {
+        client.end(true);
+      }
+
+      document.getElementById("connStatus").textContent = "Connecting...";
+      client = mqtt.connect("wss://broker.hivemq.com:8884/mqtt");
+
+      client.on("connect", () => {
+        document.getElementById("connStatus").textContent = "MQTT Connected";
+        client.subscribe(`${prefix}/telemetry`);
+      });
+
+      client.on("offline", () => {
+        document.getElementById("connStatus").textContent = "Offline";
+      });
+
+      client.on("error", () => {
+        document.getElementById("connStatus").textContent = "Error";
+      });
+
+      client.on("message", (topic, message) => {
+        try {
+          const d = JSON.parse(message.toString());
+          document.getElementById("fallBanner").className = d.fallAlert ? "banner fall" : "banner";
+          document.getElementById("tempBanner").className = d.highTempAlert ? "banner temp" : "banner";
+
+          if (d.fallAlert && !prevFall) {
+            addLog(`FALL DETECTED (Pitch: ${d.pitch.toFixed(1)}°, Roll: ${d.roll.toFixed(1)}°, G: ${d.totalG.toFixed(2)}g)`);
+          }
+          if (d.highTempAlert && !prevTemp) {
+            addLog(`High body temperature Detected (${d.temperature.toFixed(2)} °C, Activity: ${d.motionLabel})`);
+          }
+          prevFall = d.fallAlert;
+          prevTemp = d.highTempAlert;
+
+          document.getElementById("tempVal").textContent = d.tempReadOK ? `${d.temperature.toFixed(2)} °C` : "ERROR";
+          document.getElementById("tempSub").textContent =
+            d.highTempAlert ? "ALERT: High Temp" :
+            (d.isHeavyExercise ? "Heavy Exercise (No Temp Alert)" : "Normal / Light Activity");
+
+          document.getElementById("motionVal").textContent = d.mpuReadOK ? d.motionLabel : "ERROR";
+          document.getElementById("angleVal").textContent = d.mpuReadOK
+            ? `Pitch: ${d.pitch.toFixed(1)}° | Roll: ${d.roll.toFixed(1)}° | G: ${d.totalG.toFixed(2)}g`
+            : "MPU Read Error";
+
+          document.getElementById("fsrLVal").textContent = d.fsrLeft;
+          document.getElementById("fsrRVal").textContent = d.fsrRight;
+        } catch (e) {
+          console.log("JSON parse error:", e);
+        }
+      });
+    }
+
+    connectMQTT();
+  </script>
+</body>
+</html>
