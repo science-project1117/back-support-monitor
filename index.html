@@ -50,14 +50,8 @@
       font-weight: 700; background: var(--surface); color: var(--text);
       border: 1px solid var(--border);
     }
-    .badge.ok {
-      background: var(--ok-bg); color: var(--ok-text);
-      border-color: #86efac;
-    }
-    .badge.err {
-      background: var(--danger-bg); color: var(--danger-text);
-      border-color: #fca5a5;
-    }
+    .badge.ok { background: var(--ok-bg); color: var(--ok-text); border-color: #86efac; }
+    .badge.err { background: var(--danger-bg); color: var(--danger-text); border-color: #fca5a5; }
 
     .banner {
       display: none; padding: 13px 16px; border-radius: 12px;
@@ -73,7 +67,7 @@
     }
 
     .grid {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
       gap: 14px; margin-bottom: 18px;
     }
     .card {
@@ -92,6 +86,58 @@
     .label { font-size: 13px; font-weight: 600; color: var(--muted); }
     .value { font-size: 30px; font-weight: 800; margin: 8px 0 4px; color: #0c4a6e; }
     .sub { font-size: 13px; color: var(--muted); }
+
+    /* โซนท่าทางข้างค่า MPU */
+    .fall-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .fall-meta { min-width: 0; }
+    .posture-box {
+      flex: 0 0 84px;
+      width: 84px;
+      height: 84px;
+      border-radius: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 6px;
+      transition: all 0.2s ease;
+    }
+    .posture-box svg {
+      width: 56px;
+      height: 52px;
+      display: block;
+    }
+    .posture-caption {
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--accent-hover);
+      margin-top: 2px;
+      letter-spacing: 0.2px;
+    }
+    .card.alert-warn .posture-box {
+      background: var(--warn-bg);
+      border-color: #fbbf24;
+    }
+    .card.alert-warn .posture-caption { color: var(--warn-text); }
+    .card.alert-danger .posture-box {
+      background: var(--danger-bg);
+      border-color: #f87171;
+      animation: fallShake 0.65s ease-in-out infinite;
+    }
+    .card.alert-danger .posture-caption { color: var(--danger-text); }
+
+    @keyframes fallShake {
+      0%, 100% { transform: translateX(0); }
+      25% { transform: translateX(-2px); }
+      75% { transform: translateX(2px); }
+    }
 
     .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
     button {
@@ -140,9 +186,21 @@
       </div>
 
       <div id="card-fall" class="card">
-        <div class="label">Fall / Posture State</div>
-        <div id="fall-state" class="value">IDLE</div>
-        <div id="pitch-delta" class="sub">ΔPitch: --° · G: --</div>
+        <div class="fall-row">
+          <div class="fall-meta">
+            <div class="label">Fall / Posture State</div>
+            <div id="fall-state" class="value">IDLE</div>
+            <div id="pitch-delta" class="sub">ΔPitch: --° · G: --</div>
+          </div>
+          <div id="posture-box" class="posture-box" aria-label="Posture illustration">
+            <svg id="posture-svg" viewBox="0 0 64 60" fill="none" stroke="#0284c7" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+              <!-- Default: Upright -->
+              <circle cx="32" cy="11" r="5" />
+              <path d="M32 18 V35 M32 23 L22 30 M32 23 L42 30 M32 35 L25 52 M32 35 L39 52" />
+            </svg>
+            <span id="posture-caption" class="posture-caption">NORMAL</span>
+          </div>
+        </div>
       </div>
 
       <div id="card-temp" class="card">
@@ -199,6 +257,40 @@
       appendLog("CMD -> clear_fall + clear-fall:1");
     }
 
+    function renderPostureIllustration(fallAlert, fallState) {
+      const svg = document.getElementById("posture-svg");
+      const caption = document.getElementById("posture-caption");
+
+      if (fallAlert || fallState === "CONFIRMED") {
+        // ภาพคนล้มนอนราบ + พื้นรองรับ
+        svg.setAttribute("stroke", "#dc2626");
+        svg.innerHTML = `
+          <circle cx="14" cy="36" r="4.5" />
+          <path d="M19 37 L42 39 L53 33 M42 39 L54 44 M29 38 L23 47" />
+          <line x1="6" y1="51" x2="58" y2="51" stroke-width="2.2" opacity="0.65" />
+        `;
+        caption.textContent = "FALLEN";
+      } else if (fallState === "IMPACT_SEEN") {
+        // ภาพคนกำลังเสียหลัก/เอนตัว
+        svg.setAttribute("stroke", "#d97706");
+        svg.innerHTML = `
+          <circle cx="38" cy="14" r="4.8" />
+          <path d="M36 20 L27 35 M32 26 L44 23 M32 26 L20 30 M27 35 L20 51 M27 35 L37 50" />
+          <line x1="8" y1="53" x2="56" y2="53" stroke-width="2" opacity="0.45" />
+        `;
+        caption.textContent = "CHECKING";
+      } else {
+        // ท่าปกติ (ยืน/นั่งหลังตรง)
+        svg.setAttribute("stroke", "#0284c7");
+        svg.innerHTML = `
+          <circle cx="32" cy="11" r="5" />
+          <path d="M32 18 V35 M32 23 L22 30 M32 23 L42 30 M32 35 L25 52 M32 35 L39 52" />
+          <line x1="12" y1="54" x2="52" y2="54" stroke-width="2" opacity="0.35" />
+        `;
+        caption.textContent = "NORMAL";
+      }
+    }
+
     function renderTelemetry(data) {
       const tightness = data.tightnessFsr ?? data.fsrLeft ?? 0;
       const breath    = data.breathingFsr ?? data.breathFsr ?? data.fsrRight ?? 0;
@@ -218,11 +310,16 @@
       document.getElementById("card-breath").classList.toggle("alert-warn", fault || breathLow);
 
       const fallAlert = Boolean(data.fallAlert);
+      const fallState = data.fallState || "IDLE";
       const gVal = Number(data.totalG ?? data.accelG ?? 0).toFixed(2);
-      document.getElementById("fall-state").textContent = data.fallState || "IDLE";
+      document.getElementById("fall-state").textContent = fallState;
       document.getElementById("pitch-delta").textContent =
         `ΔPitch: ${Number(data.pitchDelta ?? 0).toFixed(1)}° · G: ${gVal}`;
-      document.getElementById("card-fall").classList.toggle("alert-danger", fallAlert);
+
+      const cardFall = document.getElementById("card-fall");
+      cardFall.classList.toggle("alert-danger", fallAlert || fallState === "CONFIRMED");
+      cardFall.classList.toggle("alert-warn", !fallAlert && fallState === "IMPACT_SEEN");
+      renderPostureIllustration(fallAlert, fallState);
 
       const tempOk = data.tempReadOK !== false;
       const tempVal = Number(data.temperature ?? 0).toFixed(2);
