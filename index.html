@@ -34,7 +34,7 @@
       min-height: 100vh;
       padding: 24px 18px;
     }
-    .wrap { max-width: 960px; margin: 0 auto; }
+    .wrap { max-width: 980px; margin: 0 auto; }
     .top {
       display: flex; flex-wrap: wrap; justify-content: space-between;
       align-items: center; gap: 12px; margin-bottom: 18px;
@@ -67,7 +67,7 @@
     }
 
     .grid {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
       gap: 14px; margin-bottom: 18px;
     }
     .card {
@@ -84,10 +84,9 @@
       box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.16);
     }
     .label { font-size: 13px; font-weight: 600; color: var(--muted); }
-    .value { font-size: 30px; font-weight: 800; margin: 8px 0 4px; color: #0c4a6e; }
+    .value { font-size: 28px; font-weight: 800; margin: 8px 0 4px; color: #0c4a6e; }
     .sub { font-size: 13px; color: var(--muted); }
 
-    /* โซนท่าทางข้างค่า MPU */
     .fall-row {
       display: flex;
       align-items: center;
@@ -109,11 +108,7 @@
       padding: 6px;
       transition: all 0.2s ease;
     }
-    .posture-box svg {
-      width: 56px;
-      height: 52px;
-      display: block;
-    }
+    .posture-box svg { width: 56px; height: 52px; display: block; }
     .posture-caption {
       font-size: 10px;
       font-weight: 700;
@@ -194,7 +189,6 @@
           </div>
           <div id="posture-box" class="posture-box" aria-label="Posture illustration">
             <svg id="posture-svg" viewBox="0 0 64 60" fill="none" stroke="#0284c7" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
-              <!-- Default: Upright -->
               <circle cx="32" cy="11" r="5" />
               <path d="M32 18 V35 M32 23 L22 30 M32 23 L42 30 M32 35 L25 52 M32 35 L39 52" />
             </svg>
@@ -203,10 +197,16 @@
         </div>
       </div>
 
+      <div id="card-motion" class="card">
+        <div class="label">Body Motion (MPU6050)</div>
+        <div id="motion-val" class="value">STILL</div>
+        <div id="mpu-angles" class="sub">Pitch: --° · Roll: --°</div>
+      </div>
+
       <div id="card-temp" class="card">
         <div class="label">Skin Temp (MAX30205)</div>
         <div id="temp-val" class="value">-- °C</div>
-        <div id="mpu-sub" class="sub">Pitch: --° · Roll: --° · --</div>
+        <div id="temp-status" class="sub">Waiting for sensor</div>
       </div>
     </div>
 
@@ -225,6 +225,8 @@
     const TOPIC_TELEMETRY = `${TOPIC_PREFIX}/telemetry`;
     const TOPIC_CMD = `${TOPIC_PREFIX}/cmd`;
     const TOPIC_CLEAR_FALL = `${TOPIC_PREFIX}/clear-fall`;
+
+    const MOVING_LABELS = new Set(["LIGHT", "EX_COOL", "RUN/EX"]);
 
     const client = mqtt.connect(MQTT_BROKER, {
       clientId: "web-back-" + Math.random().toString(16).slice(2, 8),
@@ -257,12 +259,11 @@
       appendLog("CMD -> clear_fall + clear-fall:1");
     }
 
-    function renderPostureIllustration(fallAlert, fallState) {
+    function renderPostureIllustration(mode) {
       const svg = document.getElementById("posture-svg");
       const caption = document.getElementById("posture-caption");
 
-      if (fallAlert || fallState === "CONFIRMED") {
-        // ภาพคนล้มนอนราบ + พื้นรองรับ
+      if (mode === "FALLEN") {
         svg.setAttribute("stroke", "#dc2626");
         svg.innerHTML = `
           <circle cx="14" cy="36" r="4.5" />
@@ -270,8 +271,7 @@
           <line x1="6" y1="51" x2="58" y2="51" stroke-width="2.2" opacity="0.65" />
         `;
         caption.textContent = "FALLEN";
-      } else if (fallState === "IMPACT_SEEN") {
-        // ภาพคนกำลังเสียหลัก/เอนตัว
+      } else if (mode === "CHECKING") {
         svg.setAttribute("stroke", "#d97706");
         svg.innerHTML = `
           <circle cx="38" cy="14" r="4.8" />
@@ -279,8 +279,15 @@
           <line x1="8" y1="53" x2="56" y2="53" stroke-width="2" opacity="0.45" />
         `;
         caption.textContent = "CHECKING";
+      } else if (mode === "MOVING") {
+        svg.setAttribute("stroke", "#0284c7");
+        svg.innerHTML = `
+          <circle cx="36" cy="11" r="4.8" />
+          <path d="M34 17 L28 33 L18 48 M28 33 L41 44 L45 53 M31 22 L43 27 M31 22 L20 26" />
+          <line x1="10" y1="54" x2="54" y2="54" stroke-width="2" opacity="0.45" />
+        `;
+        caption.textContent = "MOVING";
       } else {
-        // ท่าปกติ (ยืน/นั่งหลังตรง)
         svg.setAttribute("stroke", "#0284c7");
         svg.innerHTML = `
           <circle cx="32" cy="11" r="5" />
@@ -309,32 +316,61 @@
       document.getElementById("card-tightness").classList.toggle("alert-warn", fault || tightLow);
       document.getElementById("card-breath").classList.toggle("alert-warn", fault || breathLow);
 
-      const fallAlert = Boolean(data.fallAlert);
-      const fallState = data.fallState || "IDLE";
+      const motion = data.motionLabel || "STILL";
+      const isMoving = MOVING_LABELS.has(motion);
+
+      const rawFallAlert = Boolean(data.fallAlert);
+      const rawFallState = data.fallState || "IDLE";
+      const isFallen = rawFallAlert || rawFallState === "CONFIRMED";
+      const isChecking = !isFallen && rawFallState === "IMPACT_SEEN";
+
+      let displayState = "IDLE";
+      let visualMode = "NORMAL";
+      if (isFallen) {
+        displayState = "CONFIRMED";
+        visualMode = "FALLEN";
+      } else if (isChecking) {
+        displayState = "IMPACT_SEEN";
+        visualMode = "CHECKING";
+      } else if (isMoving) {
+        displayState = "MOVING";
+        visualMode = "MOVING";
+      }
+
       const gVal = Number(data.totalG ?? data.accelG ?? 0).toFixed(2);
-      document.getElementById("fall-state").textContent = fallState;
+      document.getElementById("fall-state").textContent = displayState;
       document.getElementById("pitch-delta").textContent =
-        `ΔPitch: ${Number(data.pitchDelta ?? 0).toFixed(1)}° · G: ${gVal}`;
+        isMoving && !isFallen && !isChecking
+          ? `Mode: ${motion} · ΔPitch: ${Number(data.pitchDelta ?? 0).toFixed(1)}° · G: ${gVal}`
+          : `ΔPitch: ${Number(data.pitchDelta ?? 0).toFixed(1)}° · G: ${gVal}`;
 
       const cardFall = document.getElementById("card-fall");
-      cardFall.classList.toggle("alert-danger", fallAlert || fallState === "CONFIRMED");
-      cardFall.classList.toggle("alert-warn", !fallAlert && fallState === "IMPACT_SEEN");
-      renderPostureIllustration(fallAlert, fallState);
+      cardFall.classList.toggle("alert-danger", isFallen);
+      cardFall.classList.toggle("alert-warn", isChecking);
+      renderPostureIllustration(visualMode);
+
+      const mpuOk = data.mpuReadOK !== false;
+      document.getElementById("motion-val").textContent = mpuOk ? motion : "ERR";
+      document.getElementById("mpu-angles").textContent = mpuOk
+        ? `Pitch: ${Number(data.pitch ?? 0).toFixed(1)}° · Roll: ${Number(data.roll ?? 0).toFixed(1)}°`
+        : "MPU6050 read error";
 
       const tempOk = data.tempReadOK !== false;
       const tempVal = Number(data.temperature ?? 0).toFixed(2);
-      const motion = data.motionLabel || "STILL";
-      document.getElementById("temp-val").textContent = tempOk ? `${tempVal} °C` : "-- °C";
-      document.getElementById("mpu-sub").textContent =
-        `Pitch: ${Number(data.pitch ?? 0).toFixed(1)}° · Roll: ${Number(data.roll ?? 0).toFixed(1)}° · ${motion}`;
-
       const highTemp = Boolean(data.highTempAlert);
       const lowTemp  = Boolean(data.lowTempAlert);
+
+      document.getElementById("temp-val").textContent = tempOk ? `${tempVal} °C` : "-- °C";
+      document.getElementById("temp-status").textContent = !tempOk
+        ? "No reading (check MAX30205)"
+        : highTemp ? "High temp alert"
+        : lowTemp ? "Low temp alert"
+        : "Normal";
       document.getElementById("card-temp").classList.toggle("alert-warn", highTemp || lowTemp);
 
       const banner = document.getElementById("alert-banner");
       banner.className = "banner";
-      if (fallAlert) {
+      if (isFallen) {
         banner.classList.add("danger");
         banner.textContent = "ALERT: ตรวจพบการล้ม! กรุณาตรวจสอบผู้สวมใส่";
       } else if (highTemp) {
